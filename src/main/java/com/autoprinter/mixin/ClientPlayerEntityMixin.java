@@ -29,6 +29,7 @@ public class ClientPlayerEntityMixin {
         } else {
             this.autoprinter$swapped = false;
         }
+        PrinterEngine.recordServerRotation(self.getYaw(), self.getPitch());
     }
 
     @Inject(method = "sendMovementPackets", at = @At("RETURN"))
