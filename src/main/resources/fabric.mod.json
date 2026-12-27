@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "autoprinter",
+  "version": "${version}",
+  "name": "Auto Printer",
+  "description": "Auto-place blocks from .litematic schematics with Dark Glass GUI.",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.autoprinter.AutoPrinterClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.14",
+    "minecraft": "~1.21.4",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
