@@ -1,179 +1,101 @@
 package com.autoprinter;
 
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.nbt.NbtCompound;
-import net.minecraft.nbt.NbtElement;
-import net.minecraft.nbt.NbtIo;
-import net.minecraft.nbt.NbtList;
-import net.minecraft.nbt.NbtSizeTracker;
-import net.minecraft.registry.Registries;
-import net.minecraft.state.StateManager;
-import net.minecraft.state.property.Property;
-import net.minecraft.util.Identifier;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.VertexConsumer;
+import net.minecraft.client.render.VertexConsumerProvider;
+import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.stream.Stream;
+public class ReachCircleRenderer {
+    private static final int SEGMENTS = 72;
 
-public class LitematicReader {
+    public static void render(WorldRenderContext context) {
+        if (!PrinterEngine.SHOW_VISUALS) return;
 
-    public static List<Path> listSchematicFiles(Path schematicsDir) throws IOException {
-        if (!Files.exists(schematicsDir)) {
-            Files.createDirectories(schematicsDir);
-            return List.of();
+        MinecraftClient client = MinecraftClient.getInstance();
+        ClientPlayerEntity player = client.player;
+        MatrixStack matrices = context.matrixStack();
+        VertexConsumerProvider consumers = context.consumers();
+        if (player == null || matrices == null || consumers == null) return;
+
+        SchematicData schematic = PrinterEngine.getCurrentSchematic();
+        BlockPos origin = PrinterEngine.getOrigin();
+        boolean drawBox = (schematic != null && origin != null && schematic.getTotalBlocks() > 0);
+        boolean drawCircle = PrinterEngine.isEnabled();
+        if (!drawBox && !drawCircle) return;
+
+        Vec3d cam = context.camera().getPos();
+        matrices.push();
+        MatrixStack.Entry entry = matrices.peek();
+        VertexConsumer lines = consumers.getBuffer(RenderLayer.getLines());
+
+        if (drawBox) {
+            float x1 = (float) (origin.getX() - cam.x);
+            float y1 = (float) (origin.getY() - cam.y);
+            float z1 = (float) (origin.getZ() - cam.z);
+            float x2 = x1 + schematic.getSizeX();
+            float y2 = y1 + schematic.getSizeY();
+            float z2 = z1 + schematic.getSizeZ();
+            drawWireBox(lines, entry, x1, y1, z1, x2, y2, z2, 0.2f, 0.85f, 1.0f, 0.9f);
         }
-        try (Stream<Path> stream = Files.list(schematicsDir)) {
-            return stream
-                    .filter(Files::isRegularFile)
-                    .filter(p -> p.getFileName().toString().toLowerCase().endsWith(".litematic"))
-                    .sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase()))
-                    .toList();
+
+        if (drawCircle) {
+            float tickDelta = context.tickCounter().getTickDelta(true);
+            double cx = MathHelper.lerp(tickDelta, player.prevX, player.getX()) - cam.x;
+            double cy = MathHelper.lerp(tickDelta, player.prevY, player.getY()) + 0.05 - cam.y;
+            double cz = MathHelper.lerp(tickDelta, player.prevZ, player.getZ()) - cam.z;
+            double radius = PrinterEngine.REACH;
+
+            for (int i = 0; i < SEGMENTS; i++) {
+                double a1 = (2.0 * Math.PI * i) / SEGMENTS;
+                double a2 = (2.0 * Math.PI * (i + 1)) / SEGMENTS;
+                float x1 = (float) (cx + Math.cos(a1) * radius);
+                float z1 = (float) (cz + Math.sin(a1) * radius);
+                float x2 = (float) (cx + Math.cos(a2) * radius);
+                float z2 = (float) (cz + Math.sin(a2) * radius);
+                drawLine(lines, entry, x1, (float) cy, z1, x2, (float) cy, z2, 1.0f, 1.0f, 1.0f, 0.95f);
+            }
         }
+
+        matrices.pop();
     }
 
-    public static SchematicData load(Path file) throws IOException {
-        NbtCompound root = NbtIo.readCompressed(file, NbtSizeTracker.ofUnlimitedBytes());
-        NbtCompound regions = root.getCompound("Regions");
+    private static void drawWireBox(VertexConsumer lines, MatrixStack.Entry entry,
+                                    float x1, float y1, float z1, float x2, float y2, float z2,
+                                    float r, float g, float b, float a) {
+        drawLine(lines, entry, x1, y1, z1, x2, y1, z1, r, g, b, a);
+        drawLine(lines, entry, x2, y1, z1, x2, y1, z2, r, g, b, a);
+        drawLine(lines, entry, x2, y1, z2, x1, y1, z2, r, g, b, a);
+        drawLine(lines, entry, x1, y1, z2, x1, y1, z1, r, g, b, a);
 
-        Map<BlockPos, BlockState> rawBlocks = new HashMap<>();
-        int globalMinX = Integer.MAX_VALUE;
-        int globalMinY = Integer.MAX_VALUE;
-        int globalMinZ = Integer.MAX_VALUE;
-        int globalMaxX = Integer.MIN_VALUE;
-        int globalMaxY = Integer.MIN_VALUE;
-        int globalMaxZ = Integer.MIN_VALUE;
+        drawLine(lines, entry, x1, y2, z1, x2, y2, z1, r, g, b, a);
+        drawLine(lines, entry, x2, y2, z1, x2, y2, z2, r, g, b, a);
+        drawLine(lines, entry, x2, y2, z2, x1, y2, z2, r, g, b, a);
+        drawLine(lines, entry, x1, y2, z2, x1, y2, z1, r, g, b, a);
 
-        for (String regionName : regions.getKeys()) {
-            NbtCompound region = regions.getCompound(regionName);
-
-            NbtCompound posTag = region.getCompound("Position");
-            NbtCompound sizeTag = region.getCompound("Size");
-            int posX = posTag.getInt("x");
-            int posY = posTag.getInt("y");
-            int posZ = posTag.getInt("z");
-            int sizeX = sizeTag.getInt("x");
-            int sizeY = sizeTag.getInt("y");
-            int sizeZ = sizeTag.getInt("z");
-
-            int minX = sizeX >= 0 ? posX : posX + sizeX + 1;
-            int minY = sizeY >= 0 ? posY : posY + sizeY + 1;
-            int minZ = sizeZ >= 0 ? posZ : posZ + sizeZ + 1;
-            int absX = Math.abs(sizeX);
-            int absY = Math.abs(sizeY);
-            int absZ = Math.abs(sizeZ);
-
-            NbtList paletteList = region.getList("BlockStatePalette", NbtElement.COMPOUND_TYPE);
-            int paletteSize = paletteList.size();
-            if (paletteSize == 0 || absX == 0 || absY == 0 || absZ == 0) {
-                continue;
-            }
-
-            BlockState[] palette = new BlockState[paletteSize];
-            for (int i = 0; i < paletteSize; i++) {
-                NbtCompound entry = paletteList.getCompound(i);
-                String blockName = entry.getString("Name");
-                Identifier id = Identifier.tryParse(blockName);
-                Block block = (id != null) ? Registries.BLOCK.get(id) : Blocks.AIR;
-                BlockState state = block.getDefaultState();
-
-                if (entry.contains("Properties", NbtElement.COMPOUND_TYPE)) {
-                    NbtCompound props = entry.getCompound("Properties");
-                    StateManager<Block, BlockState> stateManager = block.getStateManager();
-                    for (String key : props.getKeys()) {
-                        Property<?> prop = stateManager.getProperty(key);
-                        if (prop != null) {
-                            state = applyProperty(state, prop, props.getString(key));
-                        }
-                    }
-                }
-                palette[i] = state;
-            }
-
-            long[] blockStates = region.getLongArray("BlockStates");
-            int bitsPerEntry = Math.max(2, 32 - Integer.numberOfLeadingZeros(Math.max(1, paletteSize - 1)));
-            long mask = (1L << bitsPerEntry) - 1L;
-
-            for (int ly = 0; ly < absY; ly++) {
-                for (int lz = 0; lz < absZ; lz++) {
-                    for (int lx = 0; lx < absX; lx++) {
-                        long index = ((long) ly * absZ + lz) * absX + lx;
-                        long startBit = index * bitsPerEntry;
-                        int startLong = (int) (startBit >>> 6);
-                        int endLong = (int) ((startBit + bitsPerEntry - 1) >>> 6);
-                        int bitOffset = (int) (startBit & 63);
-
-                        if (endLong >= blockStates.length) {
-                            continue;
-                        }
-
-                        int paletteIndex;
-                        if (startLong == endLong) {
-                            paletteIndex = (int) ((blockStates[startLong] >>> bitOffset) & mask);
-                        } else {
-                            int bitsInFirst = 64 - bitOffset;
-                            paletteIndex = (int) (((blockStates[startLong] >>> bitOffset)
-                                    | (blockStates[endLong] << bitsInFirst)) & mask);
-                        }
-
-                        if (paletteIndex < 0 || paletteIndex >= paletteSize) {
-                            continue;
-                        }
-
-                        BlockState state = palette[paletteIndex];
-                        if (state.isAir()) {
-                            continue;
-                        }
-
-                        int wx = minX + lx;
-                        int wy = minY + ly;
-                        int wz = minZ + lz;
-                        rawBlocks.put(new BlockPos(wx, wy, wz), state);
-
-                        if (wx < globalMinX) globalMinX = wx;
-                        if (wy < globalMinY) globalMinY = wy;
-                        if (wz < globalMinZ) globalMinZ = wz;
-                        if (wx > globalMaxX) globalMaxX = wx;
-                        if (wy > globalMaxY) globalMaxY = wy;
-                        if (wz > globalMaxZ) globalMaxZ = wz;
-                    }
-                }
-            }
-        }
-
-        String name = file.getFileName().toString();
-        if (rawBlocks.isEmpty()) {
-            return new SchematicData(name, Map.of(), 0, 0, 0);
-        }
-
-        Map<BlockPos, BlockState> normalized = new HashMap<>(rawBlocks.size());
-        for (Map.Entry<BlockPos, BlockState> entry : rawBlocks.entrySet()) {
-            BlockPos p = entry.getKey();
-            normalized.put(
-                    new BlockPos(p.getX() - globalMinX, p.getY() - globalMinY, p.getZ() - globalMinZ),
-                    entry.getValue()
-            );
-        }
-
-        return new SchematicData(
-                name,
-                normalized,
-                globalMaxX - globalMinX + 1,
-                globalMaxY - globalMinY + 1,
-                globalMaxZ - globalMinZ + 1
-        );
+        drawLine(lines, entry, x1, y1, z1, x1, y2, z1, r, g, b, a);
+        drawLine(lines, entry, x2, y1, z1, x2, y2, z1, r, g, b, a);
+        drawLine(lines, entry, x2, y1, z2, x2, y2, z2, r, g, b, a);
+        drawLine(lines, entry, x1, y1, z2, x1, y2, z2, r, g, b, a);
     }
 
-    private static <T extends Comparable<T>> BlockState applyProperty(BlockState state, Property<T> property, String value) {
-        Optional<T> parsed = property.parse(value);
-        return parsed.map(t -> state.with(property, t)).orElse(state);
+    private static void drawLine(VertexConsumer lines, MatrixStack.Entry entry,
+                                 float x1, float y1, float z1, float x2, float y2, float z2,
+                                 float r, float g, float b, float a) {
+        float dx = x2 - x1;
+        float dy = y2 - y1;
+        float dz = z2 - z1;
+        float len = MathHelper.sqrt(dx * dx + dy * dy + dz * dz);
+        float nx = len > 0 ? dx / len : 0f;
+        float ny = len > 0 ? dy / len : 1f;
+        float nz = len > 0 ? dz / len : 0f;
+
+        lines.vertex(entry, x1, y1, z1).color(r, g, b, a).normal(entry, nx, ny, nz);
+        lines.vertex(entry, x2, y2, z2).color(r, g, b, a).normal(entry, nx, ny, nz);
     }
 }
