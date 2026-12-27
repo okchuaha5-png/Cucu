@@ -20,6 +20,8 @@ public class AutoPrinterClient implements ClientModInitializer {
                 "category.autoprinter"
         ));
 
+        ClientTickEvents.START_CLIENT_TICK.register(PrinterEngine::onStartTick);
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             if (client.player == null || client.world == null) return;
 
@@ -28,8 +30,6 @@ public class AutoPrinterClient implements ClientModInitializer {
                     client.setScreen(new PrinterMenuScreen());
                 }
             }
-
-            PrinterEngine.tick(client);
         });
 
         WorldRenderEvents.AFTER_TRANSLUCENT.register(ReachCircleRenderer::render);
