@@ -57,9 +57,9 @@ public class PrinterEngine {
     public static double REACH = 4.2;
     public static int BLOCKS_PER_TICK = 1;
     public static int TICK_DELAY = 2;
-    public static boolean EASY_PLACE = true;        // BẬT = Easy Place chuẩn GrimAC/DonutSMP (0% flag)
-    public static boolean FORCE_ORIENTATION = true; // BẬT = Chặn đặt ngược hướng cho Observer, Piston, Stairs, Slab...
-    public static boolean SEND_ROTATION = true;     // Chỉ dùng khi TẮT Easy Place (chế độ Auto Printer chơi đơn)
+    public static boolean EASY_PLACE = true;        // BẬT = Easy Place chuẩn DonutSMP / GrimAC (0% flag)
+    public static boolean FORCE_ORIENTATION = true; // BẬT = Khóa đúng hướng Piston, Observer, Stairs, Slab, Hopper...
+    public static boolean SEND_ROTATION = true;     // Dùng khi TẮT Easy Place (Auto Printer chơi đơn)
     public static boolean ALLOW_AIR_PLACE = false;
     public static boolean SHOW_VISUALS = true;
 
@@ -67,6 +67,11 @@ public class PrinterEngine {
     private static int delayCounter = 0;
     private static SchematicData currentSchematic = null;
     private static BlockPos origin = null;
+
+    // Góc xoay thực tế server đang giữ (cập nhật đúng lúc sendMovementPackets)
+    private static float serverYaw = 0.0f;
+    private static float serverPitch = 0.0f;
+    private static boolean hasServerRotation = false;
 
     // Dùng riêng cho Auto Printer (khi EASY_PLACE = false)
     private static BlockPos pendingPos = null;
@@ -118,6 +123,12 @@ public class PrinterEngine {
         return silentPitch;
     }
 
+    public static void recordServerRotation(float yaw, float pitch) {
+        serverYaw = yaw;
+        serverPitch = pitch;
+        hasServerRotation = true;
+    }
+
     public static BlockPos getEasyPlacePreviewPos() {
         return easyPlacePreviewPos;
     }
@@ -146,10 +157,7 @@ public class PrinterEngine {
 
     /**
      * EASY PLACE CHUẨN DONUTSMP / GRIMAC:
-     * - KHÔNG xoay ngầm (0 gói rotation giả)
-     * - KHÔNG ngồi giả (0 gói sneak giả)
-     * - KHÔNG rút túi ngầm (chỉ chuyển slot Hotbar 0..8)
-     * - Khi đạt chuẩn -> đổi sang đúng slot Hotbar rồi trả về false để Vanilla doItemUse() tự đặt!
+     * Đối chiếu cả góc hiện tại lẫn góc server vừa nhận để tránh đặt ngược khi vẩy camera nhanh.
      */
     public static boolean onEasyPlaceUse(MinecraftClient client) {
         if (!enabled || !EASY_PLACE || currentSchematic == null || origin == null) {
@@ -172,7 +180,6 @@ public class PrinterEngine {
         BlockPos targetPos = resolveCrosshairTargetPos(world, hit);
         BlockState expected = currentSchematic.getBlockStateAt(targetPos.subtract(origin));
         if (expected == null || expected.getBlock().asItem() == Items.AIR) {
-            // Không thuộc bản vẽ -> nhường Vanilla chạy bình thường (ăn, mở rương, đặt tay...)
             return false;
         }
 
@@ -187,18 +194,13 @@ public class PrinterEngine {
                 player.sendMessage(Text.literal(check.hint()), true);
                 lastActionBarHint = check.hint();
             }
-            // Chặn click để KHÔNG đặt ngược hướng / KHÔNG mở nhầm rương / KHÔNG đặt nhầm block khác
             return true;
         }
 
-        // Chuyển sang đúng ô Hotbar rồi trả về false -> Vanilla tự syncSelectedSlot() và đặt block y như người thật!
         player.getInventory().selectedSlot = check.hotbarSlot();
         return false;
     }
 
-    /**
-     * Trong chế độ Easy Place, Mixin xoay ngầm TẮT HOÀN TOÀN để tránh 100% flag GrimAC.
-     */
     public static boolean onBeforeSendMovement(ClientPlayerEntity player) {
         if (!enabled || EASY_PLACE || !SEND_ROTATION || currentSchematic == null || origin == null) {
             return false;
@@ -249,7 +251,6 @@ public class PrinterEngine {
         ClientPlayerEntity player = client.player;
         World world = client.world;
 
-        // 1. Chế độ Easy Place: chỉ cập nhật khung ngắm + hướng dẫn trực tiếp trên Actionbar
         if (EASY_PLACE) {
             clearPending();
             updateEasyPlacePreview(client, world, player);
@@ -259,7 +260,6 @@ public class PrinterEngine {
         easyPlacePreviewPos = null;
         easyPlacePreviewReady = false;
 
-        // 2. Chế độ Auto Printer (dành cho chơi đơn / server không anti-cheat)
         if (pendingPos != null && pendingHit != null) {
             BlockPos pos = pendingPos;
             BlockHitResult hit = pendingHit;
@@ -356,7 +356,13 @@ public class PrinterEngine {
         easyPlacePreviewReady = check.ready();
 
         String blockName = expected.getBlock().getName().getString();
-        String msg = check.ready() ? ("§a[EasyPlace] Đặt: §f" + blockName) : check.hint();
+        String dirTag = "";
+        if (expected.contains(Properties.FACING)) {
+            dirTag = " §7(" + dirToVietnamese(expected.get(Properties.FACING)) + ")";
+        } else if (expected.contains(Properties.HORIZONTAL_FACING)) {
+            dirTag = " §7(" + dirToVietnamese(expected.get(Properties.HORIZONTAL_FACING)) + ")";
+        }
+        String msg = check.ready() ? ("§a[EasyPlace] Đặt: §f" + blockName + dirTag) : check.hint();
 
         hintRefreshTicks++;
         if (msg != null && (!msg.equals(lastActionBarHint) || hintRefreshTicks >= 15)) {
@@ -366,14 +372,10 @@ public class PrinterEngine {
         }
     }
 
-    /**
-     * Xác định chính xác tọa độ block sẽ được đặt ra từ tâm ngắm thật (khớp 100% logic Vanilla).
-     */
     private static BlockPos resolveCrosshairTargetPos(World world, BlockHitResult hit) {
         BlockPos clickedPos = hit.getBlockPos();
         BlockState clickedState = world.getBlockState(clickedPos);
 
-        // 1. Hoàn thiện nửa còn lại cho Double Slab
         BlockState expectedAtClicked = currentSchematic.getBlockStateAt(clickedPos.subtract(origin));
         if (expectedAtClicked != null && isCompletingDoubleSlab(clickedState, expectedAtClicked)) {
             SlabType curType = clickedState.get(Properties.SLAB_TYPE);
@@ -383,30 +385,38 @@ public class PrinterEngine {
             }
         }
 
-        // 2. Nếu click vào block thay thế được (cỏ, tuyết mỏng, nước...) -> đặt đè ngay tại đó
         if (clickedState.isReplaceable()) {
             return clickedPos;
         }
 
-        // 3. Mặc định: đặt ở ô kề mặt vừa chĩa tâm vào
         return clickedPos.offset(hit.getSide());
     }
 
-    /**
-     * Kiểm tra toàn diện một lần đặt Easy Place bằng chính ItemPlacementContext của Minecraft.
-     */
+    private static BlockState simulatePlacement(ClientPlayerEntity player, BlockHitResult hit,
+                                                ItemStack stack, Block expectedBlock, float yaw, float pitch) {
+        float savedYaw = player.getYaw();
+        float savedPitch = player.getPitch();
+        try {
+            player.setYaw(yaw);
+            player.setPitch(pitch);
+            ItemPlacementContext ctx = new ItemPlacementContext(player, Hand.MAIN_HAND, stack, hit);
+            return expectedBlock.getPlacementState(ctx);
+        } finally {
+            player.setYaw(savedYaw);
+            player.setPitch(savedPitch);
+        }
+    }
+
     private static EasyCheck evaluateEasyPlace(World world, ClientPlayerEntity player,
                                                BlockHitResult hit, BlockPos targetPos, BlockState expected) {
         String blockName = expected.getBlock().getName().getString();
 
-        // 1. Nếu chĩa vào Rương/Phễu/Dispenser/Repeater/Trapdoor... phải giữ Shift thật (không gửi Shift giả)
         BlockState clickedState = world.getBlockState(hit.getBlockPos());
         if (!player.isSneaking() && isInteractiveBlock(clickedState)) {
             String supportName = clickedState.getBlock().getName().getString();
             return new EasyCheck(false, -1, "§e[EasyPlace] Giữ Shift (ngồi) để đặt lên §f" + supportName);
         }
 
-        // 2. Tìm block trên Hotbar (0..8)
         Item requiredItem = expected.getBlock().asItem();
         int hotbarSlot = findHotbarSlot(player, requiredItem);
         if (hotbarSlot == -1) {
@@ -416,18 +426,14 @@ public class PrinterEngine {
             return new EasyCheck(false, -1, "§c[EasyPlace] Thiếu block: §f" + blockName);
         }
 
-        // 3. Kiểm tra vị trí có hợp lệ để đặt không
         BlockState currentState = world.getBlockState(targetPos);
         boolean completingDoubleSlab = isCompletingDoubleSlab(currentState, expected);
         if (!completingDoubleSlab && !currentState.isReplaceable()) {
             return new EasyCheck(false, -1, "§c[EasyPlace] Ô đang bị vướng block khác");
         }
 
-        // 4. Mô phỏng chính xác trạng thái block Minecraft SẼ đặt với góc nhìn & mặt click hiện tại
         ItemStack stack = player.getInventory().getStack(hotbarSlot);
-        ItemPlacementContext ctx = new ItemPlacementContext(player, Hand.MAIN_HAND, stack, hit);
 
-        // Xử lý riêng Đuốc sàn vs Đuốc gắn tường (cùng chung 1 Item là Items.TORCH / Items.REDSTONE_TORCH)
         if (FORCE_ORIENTATION && expected.getBlock() instanceof AbstractTorchBlock) {
             boolean wantWallTorch = (expected.getBlock() instanceof WallTorchBlock)
                     || (expected.getBlock() instanceof WallRedstoneTorchBlock);
@@ -442,28 +448,36 @@ public class PrinterEngine {
             }
         }
 
-        BlockState predicted = expected.getBlock().getPlacementState(ctx);
-        if (predicted == null || !predicted.canPlaceAt(world, targetPos)) {
+        // 1. Mô phỏng theo góc nhìn hiện tại ở client
+        BlockState predictedClient = simulatePlacement(player, hit, stack, expected.getBlock(),
+                player.getYaw(), player.getPitch());
+        if (predictedClient == null || !predictedClient.canPlaceAt(world, targetPos)) {
             return new EasyCheck(false, -1, "§e[EasyPlace] Chưa đặt được §f" + blockName + " §elên mặt này");
         }
 
-        // 5. Kiểm tra hitbox thật để không bị kẹt thân người (Redstone/Repeater/Thảm vẫn đặt sát chân thoải mái)
-        VoxelShape colShape = predicted.getCollisionShape(world, targetPos);
+        VoxelShape colShape = predictedClient.getCollisionShape(world, targetPos);
         if (!colShape.isEmpty() && player.getBoundingBox().intersects(colShape.getBoundingBox().offset(targetPos))) {
             return new EasyCheck(false, -1, "§e[EasyPlace] Lùi nhẹ ra để đặt §f" + blockName);
         }
 
-        // 6. Nếu bật Khóa hướng (FORCE_ORIENTATION) -> đối chiếu hướng/nửa mặt giữa bản vẽ và kết quả mô phỏng
-        if (FORCE_ORIENTATION && !matchesPlacementProperties(currentState, predicted, expected)) {
-            return new EasyCheck(false, -1, buildOrientationHint(expected, predicted, blockName));
+        if (FORCE_ORIENTATION) {
+            if (!matchesPlacementProperties(currentState, predictedClient, expected)) {
+                return new EasyCheck(false, -1, buildOrientationHint(expected, predictedClient, blockName));
+            }
+
+            // 2. Mô phỏng lại theo đúng góc nhìn SERVER đang giữ (chống đặt ngược khi vừa vẩy camera xong bấm liền)
+            if (hasServerRotation) {
+                BlockState predictedServer = simulatePlacement(player, hit, stack, expected.getBlock(),
+                        serverYaw, serverPitch);
+                if (predictedServer == null || !matchesPlacementProperties(currentState, predictedServer, expected)) {
+                    return new EasyCheck(false, -1, "§e[" + blockName + "] Đang đồng bộ góc nhìn... giữ im 1 nhịp");
+                }
+            }
         }
 
         return new EasyCheck(true, hotbarSlot, "");
     }
 
-    /**
-     * Đối chiếu đúng các thuộc tính phụ thuộc vào hướng/mặt đặt (bỏ qua trạng thái redstone/kết nối động).
-     */
     private static boolean matchesPlacementProperties(BlockState currentState, BlockState predicted, BlockState expected) {
         if (!predicted.isOf(expected.getBlock())) {
             return false;
@@ -490,7 +504,6 @@ public class PrinterEngine {
             SlabType expType = expected.get(Properties.SLAB_TYPE);
             SlabType predType = predicted.get(Properties.SLAB_TYPE);
             if (expType == SlabType.DOUBLE) {
-                // Nếu chưa có nửa nào thì cho đặt nửa đầu tiên thoải mái; nếu đã có nửa đầu thì bắt buộc ghép thành DOUBLE
                 if (currentState.isOf(expected.getBlock()) && predType != SlabType.DOUBLE) {
                     return false;
                 }
@@ -501,9 +514,6 @@ public class PrinterEngine {
         return true;
     }
 
-    /**
-     * Tạo dòng hướng dẫn ngắn gọn, chính xác từng loại block khi người chơi chưa xoay đúng góc.
-     */
     private static String buildOrientationHint(BlockState expected, BlockState predicted, String blockName) {
         Block block = expected.getBlock();
 
@@ -511,9 +521,9 @@ public class PrinterEngine {
                 && predicted.get(Properties.HOPPER_FACING) != expected.get(Properties.HOPPER_FACING)) {
             Direction hf = expected.get(Properties.HOPPER_FACING);
             if (hf == Direction.DOWN) {
-                return "§e[" + blockName + "] Bấm vào mặt TRÊN/DƯỚI để phễu chĩa xuống";
+                return "§e[" + blockName + "] Bấm mặt TRÊN/DƯỚI để phễu chĩa xuống";
             }
-            return "§e[" + blockName + "] Bấm vào block ở phía " + dirToVietnamese(hf) + " để gắn vòi phễu";
+            return "§e[" + blockName + "] Bấm block ở phía " + dirToVietnamese(hf) + " để gắn vòi phễu";
         }
 
         if (expected.contains(Properties.SLAB_TYPE)
@@ -554,26 +564,33 @@ public class PrinterEngine {
         if (expected.contains(Properties.FACING)
                 && predicted.get(Properties.FACING) != expected.get(Properties.FACING)) {
             Direction expFacing = expected.get(Properties.FACING);
+            Direction curFacing = predicted.get(Properties.FACING);
             if (block instanceof EndRodBlock || block instanceof LightningRodBlock || block instanceof ShulkerBoxBlock) {
-                return "§e[" + blockName + "] Bấm vào mặt hướng " + dirToVietnamese(expFacing);
+                return "§e[" + blockName + "] Cần: " + dirToVietnamese(expFacing)
+                        + " (đang: " + dirToVietnamese(curFacing) + ") -> Bấm mặt " + dirToVietnamese(expFacing);
             }
             Direction needLook = (block instanceof ObserverBlock) ? expFacing : expFacing.getOpposite();
-            return "§e[" + blockName + "] " + lookHintToVietnamese(needLook);
+            return "§e[" + blockName + "] Cần: " + dirToVietnamese(expFacing)
+                    + " (đang: " + dirToVietnamese(curFacing) + ") -> " + lookHintToVietnamese(needLook);
         }
 
         if (expected.contains(Properties.HORIZONTAL_FACING)
                 && predicted.get(Properties.HORIZONTAL_FACING) != expected.get(Properties.HORIZONTAL_FACING)) {
             Direction expFacing = expected.get(Properties.HORIZONTAL_FACING);
+            Direction curFacing = predicted.get(Properties.HORIZONTAL_FACING);
             if (block instanceof LadderBlock || block instanceof TripwireHookBlock) {
-                return "§e[" + blockName + "] Bấm vào mặt tường hướng " + dirToVietnamese(expFacing);
+                return "§e[" + blockName + "] Cần: " + dirToVietnamese(expFacing) + " -> Bấm mặt tường hướng đó";
             }
+            Direction needLook;
             if (block instanceof StairsBlock || block instanceof DoorBlock || block instanceof FenceGateBlock) {
-                return "§e[" + blockName + "] " + lookHintToVietnamese(expFacing);
+                needLook = expFacing;
+            } else if (block instanceof AnvilBlock) {
+                needLook = expFacing.rotateYCounterclockwise();
+            } else {
+                needLook = expFacing.getOpposite();
             }
-            if (block instanceof AnvilBlock) {
-                return "§e[" + blockName + "] " + lookHintToVietnamese(expFacing.rotateYCounterclockwise());
-            }
-            return "§e[" + blockName + "] " + lookHintToVietnamese(expFacing.getOpposite());
+            return "§e[" + blockName + "] Cần: " + dirToVietnamese(expFacing)
+                    + " (đang: " + dirToVietnamese(curFacing) + ") -> " + lookHintToVietnamese(needLook);
         }
 
         return "§e[" + blockName + "] Đổi góc nhìn hoặc mặt bấm để đặt đúng hướng";
@@ -581,12 +598,12 @@ public class PrinterEngine {
 
     private static String lookHintToVietnamese(Direction lookDir) {
         return switch (lookDir) {
-            case UP    -> "Đứng thấp hơn & nhìn LÊN TRÊN";
-            case DOWN  -> "Đứng cao hơn & nhìn XUỐNG DƯỚI";
-            case NORTH -> "Quay nhìn hướng BẮC (-Z)";
-            case SOUTH -> "Quay nhìn hướng NAM (+Z)";
-            case EAST  -> "Quay nhìn hướng ĐÔNG (+X)";
-            case WEST  -> "Quay nhìn hướng TÂY (-X)";
+            case UP    -> "Đứng thấp hơn & nhìn LÊN";
+            case DOWN  -> "Đứng cao hơn & nhìn XUỐNG";
+            case NORTH -> "Nhìn hướng BẮC (-Z)";
+            case SOUTH -> "Nhìn hướng NAM (+Z)";
+            case EAST  -> "Nhìn hướng ĐÔNG (+X)";
+            case WEST  -> "Nhìn hướng TÂY (-X)";
         };
     }
 
@@ -594,10 +611,10 @@ public class PrinterEngine {
         return switch (dir) {
             case UP    -> "TRÊN";
             case DOWN  -> "DƯỚI";
-            case NORTH -> "BẮC (-Z)";
-            case SOUTH -> "NAM (+Z)";
-            case EAST  -> "ĐÔNG (+X)";
-            case WEST  -> "TÂY (-X)";
+            case NORTH -> "BẮC";
+            case SOUTH -> "NAM";
+            case EAST  -> "ĐÔNG";
+            case WEST  -> "TÂY";
         };
     }
 
@@ -688,12 +705,46 @@ public class PrinterEngine {
         return colShape.isEmpty() || !player.getBoundingBox().intersects(colShape.getBoundingBox().offset(worldPos));
     }
 
+    private static Direction getRequiredLookDirection(BlockState state) {
+        Block block = state.getBlock();
+        if (block instanceof EndRodBlock || block instanceof LightningRodBlock
+                || block instanceof ShulkerBoxBlock || block instanceof WallTorchBlock
+                || block instanceof LadderBlock || block instanceof TripwireHookBlock) {
+            return null;
+        }
+        if (block instanceof WallMountedBlock && state.contains(Properties.BLOCK_FACE)) {
+            if (state.get(Properties.BLOCK_FACE) == BlockFace.WALL) return null;
+            if (state.contains(Properties.HORIZONTAL_FACING)) return state.get(Properties.HORIZONTAL_FACING);
+        }
+        if (state.contains(Properties.FACING)) {
+            Direction facing = state.get(Properties.FACING);
+            return (block instanceof ObserverBlock) ? facing : facing.getOpposite();
+        }
+        if (state.contains(Properties.HORIZONTAL_FACING)) {
+            Direction facing = state.get(Properties.HORIZONTAL_FACING);
+            if (block instanceof StairsBlock || block instanceof DoorBlock || block instanceof FenceGateBlock) {
+                return facing;
+            }
+            if (block instanceof AnvilBlock) return facing.rotateYCounterclockwise();
+            return facing.getOpposite();
+        }
+        return null;
+    }
+
     private static PlacePlan findAutoPlacePlan(MinecraftClient client, World world, ClientPlayerEntity player,
                                                BlockPos pos, BlockState expectedState) {
         Vec3d eyePos = player.getEyePos();
+        BlockState currentState = world.getBlockState(pos);
+        int slot = findHotbarSlot(player, expectedState.getBlock().asItem());
+        if (slot == -1) return null;
+        ItemStack stack = player.getInventory().getStack(slot);
+        Direction reqLook = getRequiredLookDirection(expectedState);
+
         Direction[] order = {
                 Direction.DOWN, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.UP
         };
+
+        PlacePlan forcedFallback = null;
 
         for (Direction dir : order) {
             BlockPos neighbor = pos.offset(dir);
@@ -719,20 +770,72 @@ public class PrinterEngine {
                 continue;
             }
 
+            BlockHitResult placeHit = new BlockHitResult(aimPoint, clickFace, neighbor, false);
             float[] rawRot = computeYawPitch(eyePos, aimPoint);
-            float[] snapped = snapToGcd(client, player, rawRot[0], rawRot[1]);
-            return new PlacePlan(new BlockHitResult(aimPoint, clickFace, neighbor, false), snapped[0], snapped[1]);
+            float[] natSnapped = snapToGcd(client, player, rawRot[0], rawRot[1]);
+
+            float testYaw = SEND_ROTATION ? natSnapped[0] : player.getYaw();
+            float testPitch = SEND_ROTATION ? natSnapped[1] : player.getPitch();
+
+            BlockState predNat = simulatePlacement(player, placeHit, stack, expectedState.getBlock(), testYaw, testPitch);
+            if (predNat != null && (!FORCE_ORIENTATION || matchesPlacementProperties(currentState, predNat, expectedState))) {
+                return new PlacePlan(placeHit, testYaw, testPitch);
+            }
+
+            if (FORCE_ORIENTATION && SEND_ROTATION && reqLook != null && forcedFallback == null) {
+                float[] forcedRot = computeForcedRotation(client, player, natSnapped[0], natSnapped[1], reqLook);
+                BlockState predForced = simulatePlacement(player, placeHit, stack, expectedState.getBlock(),
+                        forcedRot[0], forcedRot[1]);
+                if (predForced != null && matchesPlacementProperties(currentState, predForced, expectedState)) {
+                    forcedFallback = new PlacePlan(placeHit, forcedRot[0], forcedRot[1]);
+                }
+            }
+        }
+
+        if (forcedFallback != null) {
+            return forcedFallback;
         }
 
         if (ALLOW_AIR_PLACE) {
             Vec3d center = Vec3d.ofCenter(pos);
             if (eyePos.squaredDistanceTo(center) <= REACH * REACH) {
+                BlockHitResult airHit = new BlockHitResult(center, Direction.UP, pos, false);
                 float[] rawRot = computeYawPitch(eyePos, center);
-                float[] snapped = snapToGcd(client, player, rawRot[0], rawRot[1]);
-                return new PlacePlan(new BlockHitResult(center, Direction.UP, pos, false), snapped[0], snapped[1]);
+                float[] rot = (reqLook != null && FORCE_ORIENTATION && SEND_ROTATION)
+                        ? computeForcedRotation(client, player, rawRot[0], rawRot[1], reqLook)
+                        : snapToGcd(client, player, rawRot[0], rawRot[1]);
+                BlockState predAir = simulatePlacement(player, airHit, stack, expectedState.getBlock(), rot[0], rot[1]);
+                if (predAir != null && (!FORCE_ORIENTATION || matchesPlacementProperties(currentState, predAir, expectedState))) {
+                    return new PlacePlan(airHit, rot[0], rot[1]);
+                }
             }
         }
         return null;
+    }
+
+    private static float[] computeForcedRotation(MinecraftClient client, ClientPlayerEntity player,
+                                                 float baseYaw, float basePitch, Direction reqLook) {
+        float targetYaw = baseYaw;
+        float targetPitch = basePitch;
+        if (reqLook == Direction.UP) {
+            targetPitch = -85.0f;
+        } else if (reqLook == Direction.DOWN) {
+            targetPitch = 85.0f;
+        } else {
+            targetYaw = dirToYaw(reqLook);
+            targetPitch = MathHelper.clamp(basePitch, -15.0f, 15.0f);
+        }
+        return snapToGcd(client, player, targetYaw, targetPitch);
+    }
+
+    private static float dirToYaw(Direction dir) {
+        return switch (dir) {
+            case SOUTH -> 0.0f;
+            case WEST -> 90.0f;
+            case NORTH -> 180.0f;
+            case EAST -> -90.0f;
+            default -> 0.0f;
+        };
     }
 
     private static float[] computeYawPitch(Vec3d from, Vec3d to) {
