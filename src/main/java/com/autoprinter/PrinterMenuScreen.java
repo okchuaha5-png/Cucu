@@ -23,12 +23,12 @@ public class PrinterMenuScreen extends Screen {
     private static final int COL_ACCENT       = 0xFF38BDF8;
     private static final int COL_ACCENT_DARK  = 0xFF0E7490;
     private static final int COL_GREEN        = 0xFF22C55E;
-    private static final int COL_RED          = 0xFFEF4444;
+    private static final int COL_ORANGE       = 0xFFF59E0B;
     private static final int COL_TEXT_MAIN    = 0xFFF1F5F9;
     private static final int COL_TEXT_MUTED   = 0xFF94A3B8;
 
     private static final int PANEL_W = 380;
-    private static final int PANEL_H = 228;
+    private static final int PANEL_H = 250;
     private static final int ITEM_H  = 22;
 
     private int panelX, panelY;
@@ -79,8 +79,9 @@ public class PrinterMenuScreen extends Screen {
         context.fillGradient(panelX, panelY, panelX + PANEL_W, panelY + 2, COL_ACCENT, COL_ACCENT_DARK);
         context.drawBorder(panelX, panelY, PANEL_W, PANEL_H, COL_BORDER);
 
-        context.drawText(this.textRenderer, "AUTO PRINTER", panelX + 12, panelY + 13, COL_TEXT_MAIN, false);
-        int badgeX = panelX + 12 + this.textRenderer.getWidth("AUTO PRINTER") + 6;
+        String title = PrinterEngine.EASY_PLACE ? "EASY PLACE" : "AUTO PRINTER";
+        context.drawText(this.textRenderer, title, panelX + 12, panelY + 13, COL_TEXT_MAIN, false);
+        int badgeX = panelX + 12 + this.textRenderer.getWidth(title) + 6;
         context.fill(badgeX, panelY + 11, badgeX + 34, panelY + 23, 0xFF1E293B);
         context.drawBorder(badgeX, panelY + 11, 34, 12, COL_ACCENT_DARK);
         context.drawText(this.textRenderer, "1.21.4", badgeX + 3, panelY + 13, COL_ACCENT, false);
@@ -118,15 +119,15 @@ public class PrinterMenuScreen extends Screen {
         context.drawCenteredTextWithShadow(this.textRenderer, "Quét", refX + 18, refY + 3, COL_ACCENT);
 
         int listY = bodyY + 16;
-        int listH = 92;
+        int listH = 116;
         context.fill(leftX, listY, leftX + leftW, listY + listH, 0xFF0C101A);
         context.drawBorder(leftX, listY, leftW, listH, COL_BORDER);
 
         if (schematicFiles.isEmpty()) {
             context.drawCenteredTextWithShadow(this.textRenderer, "Chưa có file .litematic",
-                    leftX + leftW / 2, listY + 36, COL_TEXT_MUTED);
+                    leftX + leftW / 2, listY + 46, COL_TEXT_MUTED);
             context.drawCenteredTextWithShadow(this.textRenderer, "Chép vào .minecraft/schematics",
-                    leftX + leftW / 2, listY + 49, 0xFF64748B);
+                    leftX + leftW / 2, listY + 59, 0xFF64748B);
         } else {
             SchematicData current = PrinterEngine.getCurrentSchematic();
             String currentName = current != null ? current.getName() : "";
@@ -154,8 +155,8 @@ public class PrinterMenuScreen extends Screen {
             context.disableScissor();
         }
 
-        int infoY = listY + listH + 6;
-        int infoH = 26;
+        int infoY = bodyY + 138;
+        int infoH = 27;
         context.fill(leftX, infoY, leftX + leftW, infoY + infoH, COL_CARD_BG);
         context.drawBorder(leftX, infoY, leftW, infoH, COL_BORDER);
         SchematicData active = PrinterEngine.getCurrentSchematic();
@@ -164,13 +165,13 @@ public class PrinterMenuScreen extends Screen {
                     active.getSizeX(), active.getSizeY(), active.getSizeZ(), active.getTotalBlocks());
             context.drawText(this.textRenderer, this.textRenderer.trimToWidth(active.getName(), leftW - 10),
                     leftX + 5, infoY + 4, COL_TEXT_MAIN, false);
-            context.drawText(this.textRenderer, dim, leftX + 5, infoY + 14, COL_TEXT_MUTED, false);
+            context.drawText(this.textRenderer, dim, leftX + 5, infoY + 15, COL_TEXT_MUTED, false);
         } else {
             context.drawCenteredTextWithShadow(this.textRenderer, "Bấm 1 file phía trên để nạp",
                     leftX + leftW / 2, infoY + 9, COL_TEXT_MUTED);
         }
 
-        int btnY = infoY + infoH + 6;
+        int btnY = bodyY + 171;
         drawActionButton(context, mouseX, mouseY, leftX, btnY, 96, 20, "Neo tại chân", COL_ACCENT);
         drawActionButton(context, mouseX, mouseY, leftX + 100, btnY, 31, 20, "Y -", COL_TEXT_MAIN);
         drawActionButton(context, mouseX, mouseY, leftX + 135, btnY, 31, 20, "Y +", COL_TEXT_MAIN);
@@ -180,30 +181,34 @@ public class PrinterMenuScreen extends Screen {
         int rightX = panelX + 190;
         int rightW = 180;
 
-        context.drawText(this.textRenderer, "CẤU HÌNH PRINTER", rightX, bodyY + 2, COL_TEXT_MUTED, false);
+        context.drawText(this.textRenderer, "CẤU HÌNH ĐẶT BLOCK", rightX, bodyY + 2, COL_TEXT_MUTED, false);
 
-        drawSlider(context, rightX, bodyY + 16, rightW, "Tầm với (Reach)",
+        drawSlider(context, rightX, bodyY + 15, rightW, "Tầm với (Reach)",
                 String.format(Locale.US, "%.1f", PrinterEngine.REACH),
                 (PrinterEngine.REACH - 1.5) / (6.0 - 1.5));
 
-        drawSlider(context, rightX, bodyY + 42, rightW, "Tốc độ (Block/Tick)",
+        drawSlider(context, rightX, bodyY + 39, rightW, "Tốc độ (Block/Tick)",
                 String.valueOf(PrinterEngine.BLOCKS_PER_TICK),
                 (PrinterEngine.BLOCKS_PER_TICK - 1.0) / (8.0 - 1.0));
 
-        drawSlider(context, rightX, bodyY + 68, rightW, "Độ trễ (Tick Delay)",
+        drawSlider(context, rightX, bodyY + 63, rightW, "Độ trễ (Tick Delay)",
                 PrinterEngine.TICK_DELAY + " tick",
                 PrinterEngine.TICK_DELAY / 10.0);
 
-        drawToggleRow(context, mouseX, mouseY, rightX, bodyY + 96, rightW,
+        drawToggleRow(context, mouseX, mouseY, rightX, bodyY + 88, rightW,
+                "Easy Place (Giữ đặt)", PrinterEngine.EASY_PLACE);
+        drawToggleRow(context, mouseX, mouseY, rightX, bodyY + 104, rightW,
+                "Ép hướng Piston", PrinterEngine.FORCE_ORIENTATION);
+        drawToggleRow(context, mouseX, mouseY, rightX, bodyY + 120, rightW,
                 "Xoay góc nhìn", PrinterEngine.SEND_ROTATION);
-        drawToggleRow(context, mouseX, mouseY, rightX, bodyY + 113, rightW,
+        drawToggleRow(context, mouseX, mouseY, rightX, bodyY + 136, rightW,
                 "Đặt giữa không trung", PrinterEngine.ALLOW_AIR_PLACE);
-        drawToggleRow(context, mouseX, mouseY, rightX, bodyY + 130, rightW,
-                "Hiện khung & vòng tròn", PrinterEngine.SHOW_VISUALS);
+        drawToggleRow(context, mouseX, mouseY, rightX, bodyY + 152, rightW,
+                "Hiện khung & ô ngắm", PrinterEngine.SHOW_VISUALS);
 
-        int presetY = bodyY + 146;
-        drawActionButton(context, mouseX, mouseY, rightX, presetY, 88, 20, "An toàn", COL_GREEN);
-        drawActionButton(context, mouseX, mouseY, rightX + 92, presetY, 88, 20, "Siêu tốc", COL_RED);
+        int presetY = bodyY + 171;
+        drawActionButton(context, mouseX, mouseY, rightX, presetY, 88, 20, "Easy Chuẩn", COL_GREEN);
+        drawActionButton(context, mouseX, mouseY, rightX + 92, presetY, 88, 20, "Auto Chậm", COL_ORANGE);
     }
 
     private void renderFooter(DrawContext context) {
@@ -232,7 +237,7 @@ public class PrinterMenuScreen extends Screen {
         int valW = this.textRenderer.getWidth(valueText);
         context.drawText(this.textRenderer, valueText, x + w - valW, y, COL_ACCENT, false);
 
-        int barY = y + 12;
+        int barY = y + 11;
         int barH = 5;
         int fillW = (int) Math.round(w * ratio);
 
@@ -282,7 +287,7 @@ public class PrinterMenuScreen extends Screen {
         if (inBounds(mx, my, panelX + PANEL_W - 92, panelY + 7, 80, 20)) {
             if (PrinterEngine.isEnabled()) {
                 PrinterEngine.setEnabled(false);
-                statusNote = "Đã tắt Auto Printer";
+                statusNote = "Đã tắt";
             } else if (PrinterEngine.getCurrentSchematic() == null) {
                 statusNote = "Hãy chọn 1 file .litematic trước!";
             } else {
@@ -290,7 +295,7 @@ public class PrinterMenuScreen extends Screen {
                     PrinterEngine.setOrigin(this.client.player.getBlockPos());
                 }
                 PrinterEngine.setEnabled(true);
-                statusNote = "Đã bật Auto Printer";
+                statusNote = PrinterEngine.EASY_PLACE ? "Đã bật Easy Place (Giữ nút đặt)" : "Đã bật Auto Printer";
             }
             playClick();
             return true;
@@ -306,7 +311,7 @@ public class PrinterMenuScreen extends Screen {
         }
 
         int listY = bodyY + 16;
-        int listH = 92;
+        int listH = 116;
         if (inBounds(mx, my, leftX + 2, listY + 1, leftW - 4, listH - 2)) {
             int idx = (int) ((my - (listY + 2) + scrollOffset) / ITEM_H);
             if (idx >= 0 && idx < schematicFiles.size() && this.client != null) {
@@ -317,7 +322,7 @@ public class PrinterMenuScreen extends Screen {
             }
         }
 
-        int btnY = listY + listH + 38;
+        int btnY = bodyY + 171;
         if (inBounds(mx, my, leftX, btnY, 96, 20)) {
             if (this.client != null && this.client.player != null) {
                 PrinterEngine.setOrigin(this.client.player.getBlockPos());
@@ -338,8 +343,8 @@ public class PrinterMenuScreen extends Screen {
         int rightX = panelX + 190;
         int rightW = 180;
         for (int i = 0; i < 3; i++) {
-            int sy = bodyY + 16 + i * 26;
-            if (inBounds(mx, my, rightX, sy + 8, rightW, 14)) {
+            int sy = bodyY + 15 + i * 24;
+            if (inBounds(mx, my, rightX, sy + 7, rightW, 14)) {
                 activeSlider = i;
                 updateSlider(mouseX);
                 playClick();
@@ -347,40 +352,54 @@ public class PrinterMenuScreen extends Screen {
             }
         }
 
-        if (inBounds(mx, my, rightX, bodyY + 96, rightW, 15)) {
+        if (inBounds(mx, my, rightX, bodyY + 88, rightW, 15)) {
+            PrinterEngine.EASY_PLACE = !PrinterEngine.EASY_PLACE;
+            statusNote = PrinterEngine.EASY_PLACE ? "Chế độ: Easy Place (Giữ đặt)" : "Chế độ: Auto Printer";
+            playClick();
+            return true;
+        }
+        if (inBounds(mx, my, rightX, bodyY + 104, rightW, 15)) {
+            PrinterEngine.FORCE_ORIENTATION = !PrinterEngine.FORCE_ORIENTATION;
+            playClick();
+            return true;
+        }
+        if (inBounds(mx, my, rightX, bodyY + 120, rightW, 15)) {
             PrinterEngine.SEND_ROTATION = !PrinterEngine.SEND_ROTATION;
             playClick();
             return true;
         }
-        if (inBounds(mx, my, rightX, bodyY + 113, rightW, 15)) {
+        if (inBounds(mx, my, rightX, bodyY + 136, rightW, 15)) {
             PrinterEngine.ALLOW_AIR_PLACE = !PrinterEngine.ALLOW_AIR_PLACE;
             playClick();
             return true;
         }
-        if (inBounds(mx, my, rightX, bodyY + 130, rightW, 15)) {
+        if (inBounds(mx, my, rightX, bodyY + 152, rightW, 15)) {
             PrinterEngine.SHOW_VISUALS = !PrinterEngine.SHOW_VISUALS;
             playClick();
             return true;
         }
 
-        int presetY = bodyY + 146;
+        int presetY = bodyY + 171;
         if (inBounds(mx, my, rightX, presetY, 88, 20)) {
-            PrinterEngine.REACH = 4.0;
-            PrinterEngine.BLOCKS_PER_TICK = 1;
-            PrinterEngine.TICK_DELAY = 1;
+            PrinterEngine.EASY_PLACE = true;
+            PrinterEngine.FORCE_ORIENTATION = true;
             PrinterEngine.SEND_ROTATION = true;
             PrinterEngine.ALLOW_AIR_PLACE = false;
-            statusNote = "Áp dụng chế độ An toàn (Server)";
+            PrinterEngine.REACH = 4.2;
+            PrinterEngine.TICK_DELAY = 2;
+            statusNote = "Đã đặt cấu hình Easy Place chuẩn";
             playClick();
             return true;
         }
         if (inBounds(mx, my, rightX + 92, presetY, 88, 20)) {
-            PrinterEngine.REACH = 4.8;
-            PrinterEngine.BLOCKS_PER_TICK = 5;
-            PrinterEngine.TICK_DELAY = 0;
+            PrinterEngine.EASY_PLACE = false;
+            PrinterEngine.FORCE_ORIENTATION = true;
             PrinterEngine.SEND_ROTATION = true;
-            PrinterEngine.ALLOW_AIR_PLACE = true;
-            statusNote = "Áp dụng chế độ Siêu tốc";
+            PrinterEngine.ALLOW_AIR_PLACE = false;
+            PrinterEngine.REACH = 3.8;
+            PrinterEngine.BLOCKS_PER_TICK = 1;
+            PrinterEngine.TICK_DELAY = 2;
+            statusNote = "Đã đặt cấu hình Auto Printer chậm";
             playClick();
             return true;
         }
@@ -407,7 +426,7 @@ public class PrinterMenuScreen extends Screen {
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
         int leftX = panelX + 10;
         int listY = panelY + 56;
-        int listH = 92;
+        int listH = 116;
         if (inBounds((int) mouseX, (int) mouseY, leftX, listY, 166, listH)) {
             double maxScroll = Math.max(0, schematicFiles.size() * ITEM_H - (listH - 4));
             scrollOffset = MathHelper.clamp(scrollOffset - verticalAmount * 16, 0, maxScroll);
