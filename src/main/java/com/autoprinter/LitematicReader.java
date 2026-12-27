@@ -1,6 +1,7 @@
 package com.autoprinter;
 
 import net.minecraft.block.Block;
+import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
@@ -8,6 +9,8 @@ import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtList;
 import net.minecraft.nbt.NbtSizeTracker;
 import net.minecraft.registry.Registries;
+import net.minecraft.state.StateManager;
+import net.minecraft.state.property.Property;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 
@@ -18,6 +21,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 public class LitematicReader {
@@ -40,7 +44,7 @@ public class LitematicReader {
         NbtCompound root = NbtIo.readCompressed(file, NbtSizeTracker.ofUnlimitedBytes());
         NbtCompound regions = root.getCompound("Regions");
 
-        Map<BlockPos, Block> rawBlocks = new HashMap<>();
+        Map<BlockPos, BlockState> rawBlocks = new HashMap<>();
         int globalMinX = Integer.MAX_VALUE;
         int globalMinY = Integer.MAX_VALUE;
         int globalMinZ = Integer.MAX_VALUE;
@@ -73,11 +77,25 @@ public class LitematicReader {
                 continue;
             }
 
-            Block[] palette = new Block[paletteSize];
+            BlockState[] palette = new BlockState[paletteSize];
             for (int i = 0; i < paletteSize; i++) {
-                String blockName = paletteList.getCompound(i).getString("Name");
+                NbtCompound entry = paletteList.getCompound(i);
+                String blockName = entry.getString("Name");
                 Identifier id = Identifier.tryParse(blockName);
-                palette[i] = (id != null) ? Registries.BLOCK.get(id) : Blocks.AIR;
+                Block block = (id != null) ? Registries.BLOCK.get(id) : Blocks.AIR;
+                BlockState state = block.getDefaultState();
+
+                if (entry.contains("Properties", NbtElement.COMPOUND_TYPE)) {
+                    NbtCompound props = entry.getCompound("Properties");
+                    StateManager<Block, BlockState> stateManager = block.getStateManager();
+                    for (String key : props.getKeys()) {
+                        Property<?> prop = stateManager.getProperty(key);
+                        if (prop != null) {
+                            state = applyProperty(state, prop, props.getString(key));
+                        }
+                    }
+                }
+                palette[i] = state;
             }
 
             long[] blockStates = region.getLongArray("BlockStates");
@@ -110,15 +128,15 @@ public class LitematicReader {
                             continue;
                         }
 
-                        Block block = palette[paletteIndex];
-                        if (block.getDefaultState().isAir()) {
+                        BlockState state = palette[paletteIndex];
+                        if (state.isAir()) {
                             continue;
                         }
 
                         int wx = minX + lx;
                         int wy = minY + ly;
                         int wz = minZ + lz;
-                        rawBlocks.put(new BlockPos(wx, wy, wz), block);
+                        rawBlocks.put(new BlockPos(wx, wy, wz), state);
 
                         if (wx < globalMinX) globalMinX = wx;
                         if (wy < globalMinY) globalMinY = wy;
@@ -136,8 +154,8 @@ public class LitematicReader {
             return new SchematicData(name, Map.of(), 0, 0, 0);
         }
 
-        Map<BlockPos, Block> normalized = new HashMap<>(rawBlocks.size());
-        for (Map.Entry<BlockPos, Block> entry : rawBlocks.entrySet()) {
+        Map<BlockPos, BlockState> normalized = new HashMap<>(rawBlocks.size());
+        for (Map.Entry<BlockPos, BlockState> entry : rawBlocks.entrySet()) {
             BlockPos p = entry.getKey();
             normalized.put(
                     new BlockPos(p.getX() - globalMinX, p.getY() - globalMinY, p.getZ() - globalMinZ),
@@ -152,5 +170,10 @@ public class LitematicReader {
                 globalMaxY - globalMinY + 1,
                 globalMaxZ - globalMinZ + 1
         );
+    }
+
+    private static <T extends Comparable<T>> BlockState applyProperty(BlockState state, Property<T> property, String value) {
+        Optional<T> parsed = property.parse(value);
+        return parsed.map(t -> state.with(property, t)).orElse(state);
     }
 }
