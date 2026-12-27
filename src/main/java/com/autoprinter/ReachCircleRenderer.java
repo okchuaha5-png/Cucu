@@ -26,14 +26,19 @@ public class ReachCircleRenderer {
         SchematicData schematic = PrinterEngine.getCurrentSchematic();
         BlockPos origin = PrinterEngine.getOrigin();
         boolean drawBox = (schematic != null && origin != null && schematic.getTotalBlocks() > 0);
-        boolean drawCircle = PrinterEngine.isEnabled();
-        if (!drawBox && !drawCircle) return;
+        boolean drawCircle = PrinterEngine.isEnabled() && !PrinterEngine.EASY_PLACE;
+        BlockPos previewPos = (PrinterEngine.isEnabled() && PrinterEngine.EASY_PLACE)
+                ? PrinterEngine.getEasyPlacePreviewPos()
+                : null;
+
+        if (!drawBox && !drawCircle && previewPos == null) return;
 
         Vec3d cam = context.camera().getPos();
         matrices.push();
         MatrixStack.Entry entry = matrices.peek();
         VertexConsumer lines = consumers.getBuffer(RenderLayer.getLines());
 
+        // 1. Khung viền xanh dương bao quanh toàn bộ Schematic
         if (drawBox) {
             float x1 = (float) (origin.getX() - cam.x);
             float y1 = (float) (origin.getY() - cam.y);
@@ -41,9 +46,26 @@ public class ReachCircleRenderer {
             float x2 = x1 + schematic.getSizeX();
             float y2 = y1 + schematic.getSizeY();
             float z2 = z1 + schematic.getSizeZ();
-            drawWireBox(lines, entry, x1, y1, z1, x2, y2, z2, 0.2f, 0.85f, 1.0f, 0.9f);
+            drawWireBox(lines, entry, x1, y1, z1, x2, y2, z2, 0.2f, 0.85f, 1.0f, 0.85f);
         }
 
+        // 2. Khung chọn ô Easy Place đang ngắm (Xanh lá = đặt được, Vàng cam = thiếu đồ / sai góc)
+        if (previewPos != null) {
+            float x1 = (float) (previewPos.getX() - cam.x) - 0.005f;
+            float y1 = (float) (previewPos.getY() - cam.y) - 0.005f;
+            float z1 = (float) (previewPos.getZ() - cam.z) - 0.005f;
+            float x2 = x1 + 1.01f;
+            float y2 = y1 + 1.01f;
+            float z2 = z1 + 1.01f;
+
+            if (PrinterEngine.isEasyPlacePreviewReady()) {
+                drawWireBox(lines, entry, x1, y1, z1, x2, y2, z2, 0.2f, 1.0f, 0.45f, 1.0f);
+            } else {
+                drawWireBox(lines, entry, x1, y1, z1, x2, y2, z2, 1.0f, 0.72f, 0.15f, 1.0f);
+            }
+        }
+
+        // 3. Vòng tròn tầm với trắng khi bật chế độ Auto Printer
         if (drawCircle) {
             float tickDelta = context.tickCounter().getTickDelta(true);
             double cx = MathHelper.lerp(tickDelta, player.prevX, player.getX()) - cam.x;
