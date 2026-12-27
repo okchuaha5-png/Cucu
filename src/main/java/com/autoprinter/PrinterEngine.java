@@ -1,22 +1,26 @@
 package com.autoprinter;
 
-import net.minecraft.block.AbstractFurnaceBlock;
 import net.minecraft.block.AbstractRedstoneGateBlock;
-import net.minecraft.block.BarrelBlock;
+import net.minecraft.block.AnvilBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.ButtonBlock;
-import net.minecraft.block.ChestBlock;
 import net.minecraft.block.CraftingTableBlock;
-import net.minecraft.block.DispenserBlock;
 import net.minecraft.block.DoorBlock;
+import net.minecraft.block.EndRodBlock;
 import net.minecraft.block.FenceGateBlock;
+import net.minecraft.block.LadderBlock;
 import net.minecraft.block.LeverBlock;
+import net.minecraft.block.LightningRodBlock;
 import net.minecraft.block.NoteBlock;
 import net.minecraft.block.ObserverBlock;
-import net.minecraft.block.PistonBlock;
+import net.minecraft.block.ShulkerBoxBlock;
 import net.minecraft.block.StairsBlock;
 import net.minecraft.block.TrapdoorBlock;
+import net.minecraft.block.TripwireHookBlock;
+import net.minecraft.block.WallMountedBlock;
+import net.minecraft.block.WallTorchBlock;
+import net.minecraft.block.enums.BlockFace;
 import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.block.enums.SlabType;
 import net.minecraft.client.MinecraftClient;
@@ -24,6 +28,7 @@ import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.entity.player.PlayerInventory;
 import net.minecraft.item.Item;
 import net.minecraft.item.Items;
+import net.minecraft.network.packet.c2s.play.ClientCommandC2SPacket;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.state.property.Properties;
 import net.minecraft.text.Text;
@@ -36,6 +41,7 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.shape.VoxelShape;
 import net.minecraft.world.RaycastContext;
 import net.minecraft.world.World;
 
@@ -49,7 +55,7 @@ public class PrinterEngine {
     public static int BLOCKS_PER_TICK = 1;
     public static int TICK_DELAY = 2;
     public static boolean EASY_PLACE = true;        // BẬT = Easy Place (giữ nút đặt), TẮT = Auto Printer
-    public static boolean FORCE_ORIENTATION = true; // BẬT = Tự xoay ngầm đặt đúng hướng Piston từ mọi vị trí
+    public static boolean FORCE_ORIENTATION = true; // BẬT = Tự xoay ngầm đặt đúng hướng mọi block
     public static boolean SEND_ROTATION = true;
     public static boolean ALLOW_AIR_PLACE = false;
     public static boolean SHOW_VISUALS = true;
@@ -59,17 +65,14 @@ public class PrinterEngine {
     private static SchematicData currentSchematic = null;
     private static BlockPos origin = null;
 
-    // Hàng chờ từ Easy Place -> chuyển vào Mixin sendMovementPackets ở cuối tick
     private static BlockPos queuedEasyPos = null;
     private static PlacePlan queuedEasyPlan = null;
 
-    // Đã gửi góc nhìn qua Mixin -> đặt block ở đầu tick kế tiếp
     private static BlockPos pendingPos = null;
     private static BlockHitResult pendingHit = null;
     private static float silentYaw = 0.0f;
     private static float silentPitch = 0.0f;
 
-    // Khung preview ô Easy Place đang ngắm
     private static BlockPos easyPlacePreviewPos = null;
     private static boolean easyPlacePreviewReady = false;
 
@@ -143,10 +146,6 @@ public class PrinterEngine {
         pendingHit = null;
     }
 
-    /**
-     * Gọi bởi MinecraftClientMixin khi người chơi nhấn hoặc giữ nút đặt block (chuột phải).
-     * Trả về true để chặn thao tác đặt mặc định của game, thay bằng đặt chuẩn bản vẽ.
-     */
     public static boolean onEasyPlaceUse(MinecraftClient client) {
         if (!enabled || !EASY_PLACE || currentSchematic == null || origin == null) {
             return false;
@@ -163,11 +162,9 @@ public class PrinterEngine {
 
         BlockPos target = findAimedSchematicPos(world, player);
         if (target == null) {
-            // Không ngắm vào ô bản vẽ nào -> để game chạy bình thường (ăn, mở rương, đặt tay...)
             return false;
         }
 
-        // Đang chờ xoay 1 tick hoặc đang trong delay -> chặn click thừa để không đặt nhầm
         if (pendingPos != null || queuedEasyPos != null || delayCounter > 0) {
             return true;
         }
@@ -190,11 +187,7 @@ public class PrinterEngine {
 
         PlacePlan plan = findPlacePlan(client, world, player, target, expected);
         if (plan == null) {
-            Direction reqLook = getRequiredLookDirection(expected);
-            if (!FORCE_ORIENTATION && reqLook != null) {
-                String hint = (reqLook == Direction.UP) ? "Đứng thấp hơn & ngẩng lên" : "Đổi góc nhìn";
-                player.sendMessage(Text.literal("§e[EasyPlace] " + hint + " để đặt đúng " + blockName), true);
-            }
+            player.sendMessage(Text.literal("§e[EasyPlace] Cần có block tựa hoặc đổi góc để đặt: §f" + blockName), true);
             return true;
         }
 
@@ -204,25 +197,19 @@ public class PrinterEngine {
             return true;
         }
 
-        // Nếu tắt xoay góc nhìn -> đặt trực tiếp luôn
         ItemStatus status = prepareHotbarItem(client, player, expected.getBlock().asItem());
         if (status == ItemStatus.REFILLED) {
             delayCounter = Math.max(2, TICK_DELAY);
             return true;
         }
         if (status == ItemStatus.READY) {
-            ActionResult result = client.interactionManager.interactBlock(player, Hand.MAIN_HAND, plan.hit());
-            if (result.isAccepted()) {
-                player.swingHand(Hand.MAIN_HAND);
+            if (executeInteractBlock(client, world, player, plan.hit(), player.getYaw(), player.getPitch(), false)) {
                 delayCounter = TICK_DELAY;
             }
         }
         return true;
     }
 
-    /**
-     * Gọi bởi ClientPlayerEntityMixin ngay trước khi game gửi 1 gói di chuyển duy nhất của tick.
-     */
     public static boolean onBeforeSendMovement(ClientPlayerEntity player) {
         if (!enabled || !SEND_ROTATION || currentSchematic == null || origin == null) {
             return false;
@@ -236,7 +223,6 @@ public class PrinterEngine {
             return false;
         }
 
-        // 1. Ưu tiên xử lý block người chơi vừa giữ nút đặt trong Easy Place
         if (EASY_PLACE) {
             if (queuedEasyPos != null && queuedEasyPlan != null) {
                 pendingPos = queuedEasyPos;
@@ -250,7 +236,6 @@ public class PrinterEngine {
             return false;
         }
 
-        // 2. Chế độ Auto Printer tự quét xung quanh
         if (delayCounter > 0) {
             return false;
         }
@@ -273,9 +258,6 @@ public class PrinterEngine {
         return false;
     }
 
-    /**
-     * Chạy ở ĐẦU tick kế tiếp (khớp 100% góc nhìn Mixin vừa gửi ở cuối tick trước).
-     */
     public static void onStartTick(MinecraftClient client) {
         if (!enabled || currentSchematic == null || origin == null) {
             clearPending();
@@ -295,7 +277,6 @@ public class PrinterEngine {
         ClientPlayerEntity player = client.player;
         World world = client.world;
 
-        // Cập nhật ô highlight cho Easy Place
         if (EASY_PLACE) {
             updateEasyPlacePreview(client, world, player);
         } else {
@@ -303,7 +284,6 @@ public class PrinterEngine {
             easyPlacePreviewReady = false;
         }
 
-        // 1. Đặt block đã được Mixin gửi góc nhìn ở cuối tick trước
         if (pendingPos != null && pendingHit != null) {
             BlockPos pos = pendingPos;
             BlockHitResult hit = pendingHit;
@@ -316,19 +296,8 @@ public class PrinterEngine {
                 if (expected != null) {
                     ItemStatus status = prepareHotbarItem(client, player, expected.getBlock().asItem());
                     if (status == ItemStatus.READY) {
-                        float savedYaw = player.getYaw();
-                        float savedPitch = player.getPitch();
-                        try {
-                            player.setYaw(yaw);
-                            player.setPitch(pitch);
-                            ActionResult result = client.interactionManager.interactBlock(player, Hand.MAIN_HAND, hit);
-                            if (result.isAccepted()) {
-                                player.swingHand(Hand.MAIN_HAND);
-                                delayCounter = TICK_DELAY;
-                            }
-                        } finally {
-                            player.setYaw(savedYaw);
-                            player.setPitch(savedPitch);
+                        if (executeInteractBlock(client, world, player, hit, yaw, pitch, true)) {
+                            delayCounter = TICK_DELAY;
                         }
                     } else if (status == ItemStatus.REFILLED) {
                         delayCounter = Math.max(2, TICK_DELAY);
@@ -343,7 +312,6 @@ public class PrinterEngine {
             return;
         }
 
-        // 2. Auto Printer không xoay (khi tắt cả Easy Place lẫn Xoay góc nhìn)
         if (!EASY_PLACE && !SEND_ROTATION) {
             List<BlockPos> candidates = scanCandidates(world, player);
             int placed = 0;
@@ -363,14 +331,58 @@ public class PrinterEngine {
                 }
                 if (status != ItemStatus.READY) continue;
 
-                ActionResult result = client.interactionManager.interactBlock(player, Hand.MAIN_HAND, plan.hit());
-                if (result.isAccepted()) {
-                    player.swingHand(Hand.MAIN_HAND);
+                if (executeInteractBlock(client, world, player, plan.hit(), player.getYaw(), player.getPitch(), false)) {
                     placed++;
                 }
             }
             if (placed > 0) {
                 delayCounter = TICK_DELAY;
+            }
+        }
+    }
+
+    /**
+     * Thực hiện đặt block kèm tự động gửi ngồi ngầm (Shift) khi đặt lên Rương/Phễu/Dispenser/Repeater/Trapdoor.
+     */
+    private static boolean executeInteractBlock(MinecraftClient client, World world, ClientPlayerEntity player,
+                                                BlockHitResult hit, float yaw, float pitch, boolean applyRotation) {
+        float savedYaw = player.getYaw();
+        float savedPitch = player.getPitch();
+        boolean savedSneaking = player.isSneaking();
+        boolean needSneak = !savedSneaking && isInteractiveBlock(world.getBlockState(hit.getBlockPos()));
+
+        if (needSneak) {
+            player.setSneaking(true);
+            if (client.getNetworkHandler() != null) {
+                client.getNetworkHandler().sendPacket(
+                        new ClientCommandC2SPacket(player, ClientCommandC2SPacket.Mode.PRESS_SHIFT_KEY)
+                );
+            }
+        }
+
+        try {
+            if (applyRotation) {
+                player.setYaw(yaw);
+                player.setPitch(pitch);
+            }
+            ActionResult result = client.interactionManager.interactBlock(player, Hand.MAIN_HAND, hit);
+            if (result.isAccepted()) {
+                player.swingHand(Hand.MAIN_HAND);
+                return true;
+            }
+            return false;
+        } finally {
+            if (applyRotation) {
+                player.setYaw(savedYaw);
+                player.setPitch(savedPitch);
+            }
+            if (needSneak) {
+                player.setSneaking(savedSneaking);
+                if (client.getNetworkHandler() != null) {
+                    client.getNetworkHandler().sendPacket(
+                            new ClientCommandC2SPacket(player, ClientCommandC2SPacket.Mode.RELEASE_SHIFT_KEY)
+                    );
+                }
             }
         }
     }
@@ -392,9 +404,6 @@ public class PrinterEngine {
         easyPlacePreviewReady = hasItem && canPlace;
     }
 
-    /**
-     * Tìm ô bản vẽ còn trống đang nằm ngay trên tia ngắm của người chơi (chuẩn Easy Place).
-     */
     private static BlockPos findAimedSchematicPos(World world, ClientPlayerEntity player) {
         Vec3d eyePos = player.getEyePos();
         Vec3d lookVec = player.getRotationVec(1.0F);
@@ -412,16 +421,15 @@ public class PrinterEngine {
                 ? eyePos.distanceTo(solidHit.getPos())
                 : REACH;
 
-        // 1. Dò dọc theo tia ngắm trước khi chạm tường -> bắt trúng ngay khoảng không của block bản vẽ
         BlockPos lastChecked = null;
         BlockPos fallbackCandidate = null;
-        for (double d = 0.4; d <= maxDist; d += 0.1) {
+        for (double d = 0.25; d <= maxDist; d += 0.1) {
             BlockPos pos = BlockPos.ofFloored(eyePos.add(lookVec.multiply(d)));
             if (pos.equals(lastChecked)) continue;
             lastChecked = pos;
 
             if (!isValidCandidate(world, player, pos)) continue;
-            if (hasSupportNeighbor(world, player, pos) || ALLOW_AIR_PLACE) {
+            if (hasSupportNeighbor(world, pos) || ALLOW_AIR_PLACE) {
                 return pos;
             }
             if (fallbackCandidate == null) {
@@ -429,8 +437,11 @@ public class PrinterEngine {
             }
         }
 
-        // 2. Nếu tia ngắm chạm trực tiếp vào mặt 1 block đặc -> lấy ô kề bên mặt đó
         if (solidHit.getType() == HitResult.Type.BLOCK) {
+            // Hỗ trợ đặt thêm nửa thứ 2 cho Double Slab
+            if (isValidCandidate(world, player, solidHit.getBlockPos())) {
+                return solidHit.getBlockPos();
+            }
             BlockPos adjacent = solidHit.getBlockPos().offset(solidHit.getSide());
             if (isValidCandidate(world, player, adjacent)) {
                 return adjacent;
@@ -440,22 +451,19 @@ public class PrinterEngine {
         return fallbackCandidate;
     }
 
-    private static boolean hasSupportNeighbor(World world, ClientPlayerEntity player, BlockPos pos) {
+    private static boolean hasSupportNeighbor(World world, BlockPos pos) {
         for (Direction dir : Direction.values()) {
-            BlockPos neighbor = pos.offset(dir);
-            if (isValidSupportBlock(world, player, neighbor)) {
+            if (isValidSupportBlock(world, pos.offset(dir))) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean isValidSupportBlock(World world, ClientPlayerEntity player, BlockPos neighbor) {
+    private static boolean isValidSupportBlock(World world, BlockPos neighbor) {
         BlockState state = world.getBlockState(neighbor);
         if (state.isAir() || state.isReplaceable()) return false;
-        if (state.getCollisionShape(world, neighbor).isEmpty()) return false;
-        if (!player.isSneaking() && isInteractiveBlock(state)) return false;
-        return true;
+        return !state.getOutlineShape(world, neighbor).isEmpty();
     }
 
     private static boolean isInteractiveBlock(BlockState state) {
@@ -468,7 +476,16 @@ public class PrinterEngine {
                 || b instanceof LeverBlock
                 || b instanceof FenceGateBlock
                 || b instanceof CraftingTableBlock
-                || b instanceof NoteBlock;
+                || b instanceof NoteBlock
+                || b instanceof AnvilBlock;
+    }
+
+    private static boolean isCompletingDoubleSlab(BlockState currentState, BlockState expectedState) {
+        return expectedState.contains(Properties.SLAB_TYPE)
+                && expectedState.get(Properties.SLAB_TYPE) == SlabType.DOUBLE
+                && currentState.isOf(expectedState.getBlock())
+                && currentState.contains(Properties.SLAB_TYPE)
+                && currentState.get(Properties.SLAB_TYPE) != SlabType.DOUBLE;
     }
 
     private static List<BlockPos> scanCandidates(World world, ClientPlayerEntity player) {
@@ -509,15 +526,25 @@ public class PrinterEngine {
         }
 
         BlockState currentState = world.getBlockState(worldPos);
+        if (isCompletingDoubleSlab(currentState, expectedState)) {
+            return true;
+        }
+
         if (currentState.isOf(expectedState.getBlock()) || !currentState.isReplaceable()) return false;
         if (!expectedState.canPlaceAt(world, worldPos)) return false;
 
-        return !player.getBoundingBox().intersects(new Box(worldPos));
+        // Chỉ kiểm tra đụng người chơi theo hitbox thật -> Redstone, Repeater, Đuốc, Thảm, Ray đặt sát chân thoải mái
+        VoxelShape collisionShape = expectedState.getCollisionShape(world, worldPos);
+        if (!collisionShape.isEmpty()
+                && player.getBoundingBox().intersects(collisionShape.getBoundingBox().offset(worldPos))) {
+            return false;
+        }
+        return true;
     }
 
     private static boolean isStandingStill(ClientPlayerEntity player) {
         Vec3d v = player.getVelocity();
-        return (v.x * v.x + v.z * v.z) < 0.0005 && !player.isSprinting();
+        return (v.x * v.x + v.z * v.z) < 0.0025 && !player.isSprinting();
     }
 
     private static boolean hasUsableItem(ClientPlayerEntity player, Item item, boolean allowInventory) {
@@ -532,32 +559,84 @@ public class PrinterEngine {
         return false;
     }
 
+    /**
+     * Xác định mặt bắt buộc phải click nếu block phụ thuộc vào mặt bám (Đuốc tường, Thang, Nút, Cần gạt, End Rod, Shulker, Hopper).
+     */
+    private static Direction getRequiredClickFace(BlockState state) {
+        Block block = state.getBlock();
+
+        if (state.contains(Properties.HOPPER_FACING)) {
+            Direction hf = state.get(Properties.HOPPER_FACING);
+            return (hf == Direction.DOWN) ? null : hf.getOpposite();
+        }
+
+        if (block instanceof EndRodBlock || block instanceof LightningRodBlock || block instanceof ShulkerBoxBlock) {
+            if (state.contains(Properties.FACING)) {
+                return state.get(Properties.FACING);
+            }
+        }
+
+        if (block instanceof WallTorchBlock || block instanceof LadderBlock || block instanceof TripwireHookBlock) {
+            if (state.contains(Properties.HORIZONTAL_FACING)) {
+                return state.get(Properties.HORIZONTAL_FACING);
+            }
+        }
+
+        if (block instanceof WallMountedBlock && state.contains(Properties.BLOCK_FACE)) {
+            BlockFace face = state.get(Properties.BLOCK_FACE);
+            if (face == BlockFace.FLOOR) return Direction.UP;
+            if (face == BlockFace.CEILING) return Direction.DOWN;
+            if (face == BlockFace.WALL && state.contains(Properties.HORIZONTAL_FACING)) {
+                return state.get(Properties.HORIZONTAL_FACING);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Xác định hướng mắt cần nhìn cho mọi block định hướng trong Minecraft.
+     */
     private static Direction getRequiredLookDirection(BlockState state) {
         Block block = state.getBlock();
+
+        // Các block xoay theo mặt click (không cần xoay mắt theo hướng FACING)
+        if (block instanceof EndRodBlock
+                || block instanceof LightningRodBlock
+                || block instanceof ShulkerBoxBlock
+                || block instanceof WallTorchBlock
+                || block instanceof LadderBlock
+                || block instanceof TripwireHookBlock) {
+            return null;
+        }
+
+        // Nút / Cần gạt chỉ cần xoay hướng mắt khi đặt trên sàn hoặc trần
+        if (block instanceof WallMountedBlock && state.contains(Properties.BLOCK_FACE)) {
+            if (state.get(Properties.BLOCK_FACE) == BlockFace.WALL) {
+                return null;
+            }
+            if (state.contains(Properties.HORIZONTAL_FACING)) {
+                return state.get(Properties.HORIZONTAL_FACING);
+            }
+        }
 
         if (state.contains(Properties.FACING)) {
             Direction facing = state.get(Properties.FACING);
             if (block instanceof ObserverBlock) {
                 return facing;
             }
-            if (block instanceof PistonBlock
-                    || block instanceof DispenserBlock
-                    || block instanceof BarrelBlock) {
-                return facing.getOpposite();
-            }
+            return facing.getOpposite();
         }
 
         if (state.contains(Properties.HORIZONTAL_FACING)) {
             Direction facing = state.get(Properties.HORIZONTAL_FACING);
-            if (block instanceof StairsBlock) {
+            if (block instanceof StairsBlock || block instanceof DoorBlock || block instanceof FenceGateBlock) {
                 return facing;
             }
-            if (block instanceof AbstractRedstoneGateBlock
-                    || block instanceof AbstractFurnaceBlock
-                    || block instanceof ChestBlock
-                    || block instanceof TrapdoorBlock) {
-                return facing.getOpposite();
+            if (block instanceof AnvilBlock) {
+                return facing.rotateYCounterclockwise();
             }
+            return facing.getOpposite();
         }
 
         return null;
@@ -579,16 +658,62 @@ public class PrinterEngine {
         return null;
     }
 
-    /**
-     * Tìm mặt tựa hợp lệ trong tầm với và tính góc xoay chuẩn cho Piston / Observer / Stairs / Hopper / Slab.
-     */
+    private static Vec3d computeAimPoint(World world, BlockPos neighbor, BlockState neighborState,
+                                         Direction clickFace, Boolean wantTopHalf) {
+        VoxelShape shape = neighborState.getOutlineShape(world, neighbor);
+        Box box = shape.isEmpty() ? new Box(0, 0, 0, 1, 1, 1) : shape.getBoundingBox();
+
+        double x = neighbor.getX() + (box.minX + box.maxX) * 0.5;
+        double y = neighbor.getY() + (box.minY + box.maxY) * 0.5;
+        double z = neighbor.getZ() + (box.minZ + box.maxZ) * 0.5;
+
+        switch (clickFace) {
+            case DOWN  -> y = neighbor.getY() + box.minY;
+            case UP    -> y = neighbor.getY() + box.maxY;
+            case NORTH -> z = neighbor.getZ() + box.minZ;
+            case SOUTH -> z = neighbor.getZ() + box.maxZ;
+            case WEST  -> x = neighbor.getX() + box.minX;
+            case EAST  -> x = neighbor.getX() + box.maxX;
+        }
+
+        if (wantTopHalf != null && clickFace.getAxis().isHorizontal()) {
+            double targetY = wantTopHalf ? 0.8 : 0.2;
+            double minY = box.minY + 0.05;
+            double maxY = box.maxY - 0.05;
+            if (maxY > minY) {
+                y = neighbor.getY() + MathHelper.clamp(targetY, minY, maxY);
+            }
+        }
+        return new Vec3d(x, y, z);
+    }
+
     private static PlacePlan findPlacePlan(MinecraftClient client, World world, ClientPlayerEntity player,
                                            BlockPos pos, BlockState expectedState) {
         Vec3d eyePos = player.getEyePos();
+        BlockState currentState = world.getBlockState(pos);
+
+        // Trường hợp đặc biệt: đặt nửa còn lại để ghép thành Double Slab
+        if (isCompletingDoubleSlab(currentState, expectedState)) {
+            SlabType curType = currentState.get(Properties.SLAB_TYPE);
+            Direction clickFace = (curType == SlabType.BOTTOM) ? Direction.UP : Direction.DOWN;
+            Vec3d hitPos = new Vec3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+            if (eyePos.squaredDistanceTo(hitPos) <= REACH * REACH) {
+                float[] rawRot = computeYawPitch(eyePos, hitPos);
+                float[] snapped = snapToGcd(client, player, rawRot[0], rawRot[1]);
+                return new PlacePlan(new BlockHitResult(hitPos, clickFace, pos, false), snapped[0], snapped[1]);
+            }
+            return null;
+        }
+
         Direction reqLook = getRequiredLookDirection(expectedState);
         boolean horizOnly = isHorizontalOnlyDirectional(expectedState);
-        Direction hopperFacing = expectedState.contains(Properties.HOPPER_FACING)
-                ? expectedState.get(Properties.HOPPER_FACING)
+        Direction reqClickFace = getRequiredClickFace(expectedState);
+        Direction.Axis reqAxis = expectedState.contains(Properties.AXIS) ? expectedState.get(Properties.AXIS) : null;
+        boolean hopperDown = expectedState.contains(Properties.HOPPER_FACING)
+                && expectedState.get(Properties.HOPPER_FACING) == Direction.DOWN;
+        boolean isTrapdoor = expectedState.getBlock() instanceof TrapdoorBlock;
+        Direction trapdoorFacing = (isTrapdoor && expectedState.contains(Properties.HORIZONTAL_FACING))
+                ? expectedState.get(Properties.HORIZONTAL_FACING)
                 : null;
         Boolean wantTopHalf = getWantTopHalf(expectedState);
 
@@ -600,16 +725,17 @@ public class PrinterEngine {
 
         for (Direction dir : order) {
             BlockPos neighbor = pos.offset(dir);
-            if (!isValidSupportBlock(world, player, neighbor)) continue;
+            if (!isValidSupportBlock(world, neighbor)) continue;
 
             Direction clickFace = dir.getOpposite();
 
-            if (hopperFacing != null) {
-                if (hopperFacing == Direction.DOWN) {
-                    if (clickFace.getAxis() != Direction.Axis.Y) continue;
-                } else if (clickFace != hopperFacing.getOpposite()) {
-                    continue;
-                }
+            if (reqClickFace != null && clickFace != reqClickFace) continue;
+            if (hopperDown && clickFace.getAxis() != Direction.Axis.Y) continue;
+            if (reqAxis != null && clickFace.getAxis() != reqAxis) continue;
+
+            // Trapdoor click vào mặt bên sẽ tự xoay theo clickFace chứ không theo góc nhìn
+            if (isTrapdoor && clickFace.getAxis().isHorizontal() && clickFace != trapdoorFacing) {
+                continue;
             }
 
             if (wantTopHalf != null) {
@@ -617,16 +743,20 @@ public class PrinterEngine {
                 if (!wantTopHalf && clickFace == Direction.DOWN) continue;
             }
 
+            BlockState neighborState = world.getBlockState(neighbor);
             Vec3d normal = Vec3d.of(clickFace.getVector());
-            Vec3d aimPoint = Vec3d.ofCenter(neighbor).add(normal.multiply(0.5));
+            Vec3d aimPoint = computeAimPoint(world, neighbor, neighborState, clickFace, wantTopHalf);
+
+            // Kiểm tra nửa trên/dưới khớp với hitbox thật của block tựa (tránh click nhầm trên Slab)
             if (wantTopHalf != null && clickFace.getAxis().isHorizontal()) {
-                aimPoint = new Vec3d(aimPoint.x, neighbor.getY() + (wantTopHalf ? 0.8 : 0.2), aimPoint.z);
+                double relY = aimPoint.y - neighbor.getY();
+                if (wantTopHalf && relY <= 0.5) continue;
+                if (!wantTopHalf && relY >= 0.5) continue;
             }
 
             if (eyePos.squaredDistanceTo(aimPoint) > REACH * REACH) continue;
-            if (eyePos.subtract(aimPoint).dotProduct(normal) <= 0.02) continue;
+            if (eyePos.subtract(aimPoint).dotProduct(normal) <= 0.01) continue;
 
-            // Kiểm tra không bị block khác chắn mặt tựa
             Vec3d rayTarget = aimPoint.subtract(normal.multiply(0.02));
             BlockHitResult visHit = world.raycast(new RaycastContext(
                     eyePos,
@@ -643,14 +773,14 @@ public class PrinterEngine {
             float[] rawRot = computeYawPitch(eyePos, aimPoint);
             float[] natSnapped = snapToGcd(client, player, rawRot[0], rawRot[1]);
 
-            // 1. Block không cần hướng HOẶC góc nhìn tự nhiên đã khớp sẵn hướng -> ưu tiên cao nhất
-            if (reqLook == null || matchesExactDirection(natSnapped[0], natSnapped[1], reqLook, horizOnly)) {
+            Direction effectiveLook = (isTrapdoor && clickFace.getAxis().isHorizontal()) ? null : reqLook;
+
+            if (effectiveLook == null || matchesExactDirection(natSnapped[0], natSnapped[1], effectiveLook, horizOnly)) {
                 return new PlacePlan(placeHit, natSnapped[0], natSnapped[1]);
             }
 
-            // 2. Nếu bật Ép xoay hướng Piston -> tính góc xoay chuẩn hướng (ví dụ pitch = -85 độ cho piston úp)
             if (FORCE_ORIENTATION && SEND_ROTATION && forcedFallback == null) {
-                float[] forcedRot = computeForcedRotation(client, player, natSnapped[0], natSnapped[1], reqLook);
+                float[] forcedRot = computeForcedRotation(client, player, natSnapped[0], natSnapped[1], effectiveLook);
                 forcedFallback = new PlacePlan(placeHit, forcedRot[0], forcedRot[1]);
             }
         }
@@ -679,9 +809,9 @@ public class PrinterEngine {
         float targetPitch = basePitch;
 
         if (reqLook == Direction.UP) {
-            targetPitch = -85.0f; // Ngẩng lên -> Piston/Dispenser đặt úp xuống dưới
+            targetPitch = -85.0f;
         } else if (reqLook == Direction.DOWN) {
-            targetPitch = 85.0f;  // Cúi xuống -> Piston/Dispenser đặt hướng lên trên
+            targetPitch = 85.0f;
         } else {
             targetYaw = dirToYaw(reqLook);
             targetPitch = MathHelper.clamp(basePitch, -15.0f, 15.0f);
